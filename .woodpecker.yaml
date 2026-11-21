@@ -1,0 +1,32 @@
+when:
+  - event: [push, pull_request, manual]
+
+concurrency: 1
+
+steps:
+  - name: build
+    image: golang:1.27-bookworm
+    commands:
+      - sh scripts/build.sh
+
+  - name: deploy
+    image: alpine:3.23
+    depends_on: [build]
+    when:
+      - event: [push, manual]
+        branch: main
+        status: success
+    environment:
+      DEPLOY_HOST:
+        from_secret: deploy_host
+      DEPLOY_PORT:
+        from_secret: deploy_port
+      DEPLOY_USER:
+        from_secret: deploy_user
+      DEPLOY_SSH_KEY:
+        from_secret: deploy_ssh_key
+      DEPLOY_KNOWN_HOSTS:
+        from_secret: deploy_known_hosts
+    commands:
+      - apk add --no-cache openssh-client
+      - sh scripts/deploy.sh

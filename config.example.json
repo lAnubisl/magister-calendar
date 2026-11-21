@@ -1,0 +1,22 @@
+{
+  "school_url": "https://your-school.magister.net",
+  "person_id": 0,
+  "magister_token_file": "private/mobile-tokens.json",
+  "chunk_days": 7,
+  "google_service_account_file": "private/google-service-account.json",
+  "google_token_cache_file": "private/google-service-tokens.json",
+  "google_calendar_id": "your-calendar-id@group.calendar.google.com",
+  "state_dir": "private",
+  "timezone": "Europe/Amsterdam",
+  "days_back": 1,
+  "days_ahead": 21,
+  "allow_empty": true,
+  "http_timeout": "30s",
+  "run_timeout": "10m",
+  "http_max_retries": 3,
+  "http_retry_base_delay": "500ms",
+  "http_retry_max_delay": "30s",
+  "log_level": "info",
+  "log_file": "logs/sync.log",
+  "otlp_logs_endpoint": ""
+}
