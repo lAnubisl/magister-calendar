@@ -194,9 +194,3 @@ go build ./cmd/magister-calendar
 ```
 
 CI builds for the deployment server and verifies the executable checksum; the checks above can be run locally.
-
-## Migration
-
-The app reads `config.json` from its working directory and syncs immediately on startup. Commands, flags, env files, and environment overrides have been removed. Create an ignored `config.json` from the example and supply your own credential and token files. Scheduled jobs change into the configuration directory and invoke the binary without arguments; CD preserves the existing schedule.
-
-The earlier prototype's `private/config.json` uses an older schema. Use `config.example.json` as the runtime configuration reference. Stop any old continuously running binary before enabling cron; each scheduled invocation performs one sync and exits.
