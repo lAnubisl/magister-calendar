@@ -64,7 +64,7 @@ func synchronize(ctx context.Context, c *Config, source *Magister, calendar Cale
 	if err != nil {
 		return stats, err
 	}
-	plan, err := buildPlan(appointments, existing, owner, from, to, c.location, c.AllowEmpty)
+	plan, err := buildPlan(appointments, existing, owner, from, to, c.location, c.AllowEmpty, logger)
 	if err != nil {
 		return stats, err
 	}

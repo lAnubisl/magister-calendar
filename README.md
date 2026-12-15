@@ -120,7 +120,9 @@ Every run reads the complete configured Magister date window rather than relying
 
 Stable Google event IDs are derived from school, timetable owner, and Magister appointment ID. The ID format is unchanged, so existing events are adopted without duplication. Ownership tags are no longer needed because the app manages every event in the sync window. Changed content is patched in place. If Magister assigns a new appointment ID, the new event is created and the obsolete event is removed. Cancelling and subsequently restoring a lesson handles Google's retained deleted-event IDs.
 
-Google events are paginated and restricted to the reconciliation window. Magister is read in complete date chunks, including cancelled entries. Missing collections, missing/mismatched totals, duplicate appointment IDs within a response, invalid dates, or failed source requests abort before calendar writes.
+Google events are paginated and restricted to the reconciliation window. Magister is read in complete date chunks, including cancelled entries. Missing collections, missing/mismatched totals, duplicate appointment IDs within a response, or failed source requests abort before calendar writes.
+
+An appointment with missing, malformed or non-increasing dates is skipped. All-day appointments must end on a later local date. A warning records the appointment ID, reason, timestamps (zero for missing or malformed values), all-day flag and status. Any matching Google event is preserved. If all appointments are skipped, the empty timetable guard still applies.
 
 The complete plan is built before any writes. Creates and updates finish before stale removals begin. If a write fails, remaining removals stop; completed operations remain. The next scheduled run reads both services again and converges. This is not a cross-service transaction. Setting `"allow_empty": false` provides an optional guard against clearing a window on an otherwise complete empty source response.
 

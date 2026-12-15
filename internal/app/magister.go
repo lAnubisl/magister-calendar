@@ -62,7 +62,7 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 		if len(response.Items) == 0 || string(response.Items) == "null" {
 			return nil, errors.New("Magister returned no Items collection; synchronization aborted")
 		}
-		var batch []Appointment
+		var batch []appointmentRecord
 		if json.Unmarshal(response.Items, &batch) != nil {
 			return nil, errors.New("invalid Magister appointments response")
 		}
@@ -70,7 +70,8 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 			return nil, errors.New("incomplete Magister response; synchronization aborted")
 		}
 		seen := map[int64]bool{}
-		for _, a := range batch {
+		for _, record := range batch {
+			a := record.Appointment
 			if a.ID <= 0 {
 				continue
 			}
@@ -78,9 +79,8 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 				return nil, errors.New("duplicate appointment ID in Magister response; synchronization aborted")
 			}
 			seen[a.ID] = true
-			if a.Start.IsZero() || a.End.IsZero() || !a.End.After(a.Start) {
-				return nil, fmt.Errorf("appointment %d has invalid dates; synchronization aborted", a.ID)
-			}
+			a.Start = appointmentTime(record.Start)
+			a.End = appointmentTime(record.End)
 			byID[a.ID] = a
 		}
 		start = end
@@ -91,4 +91,19 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Start.Before(result[j].Start) })
 	return result, nil
+}
+
+// Decode dates separately so a malformed timestamp only affects its appointment.
+type appointmentRecord struct {
+	Appointment
+	Start json.RawMessage `json:"Start"`
+	End   json.RawMessage `json:"Einde"`
+}
+
+func appointmentTime(raw json.RawMessage) time.Time {
+	var t time.Time
+	if json.Unmarshal(raw, &t) != nil {
+		return time.Time{}
+	}
+	return t
 }

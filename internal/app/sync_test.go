@@ -89,3 +89,42 @@ func TestApplyPlanLogsSuccessfulChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestSkipInvalidDates(t *testing.T) {
+	from := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	to := from.Add(24 * time.Hour)
+	var records []appointmentRecord
+	if err := json.Unmarshal([]byte(`[
+		{"Id":1,"Start":"bad","Einde":"2026-12-15T10:00:00Z"},
+		{"Id":2,"Start":"2026-12-15T09:00:00Z","Einde":"2026-12-15T10:00:00Z","Omschrijving":"Math"}
+	]`), &records); err != nil {
+		t.Fatal(err)
+	}
+	var appointments []Appointment
+	for _, r := range records {
+		a := r.Appointment
+		a.Start, a.End = appointmentTime(r.Start), appointmentTime(r.End)
+		appointments = append(appointments, a)
+	}
+	appointments = append(appointments,
+		Appointment{ID: 3, Start: from, End: from, Status: 4},
+		Appointment{ID: 4, Start: from, End: from.Add(time.Hour), AllDay: true},
+		Appointment{ID: 5, Start: from, End: from.Add(-time.Hour)},
+		Appointment{ID: 6, Start: from})
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	var existing []Event
+	for _, id := range []int64{1, 3, 7} {
+		existing = append(existing, toEvent(Appointment{ID: id, Start: from, End: to}, "owner", time.UTC))
+	}
+	p, err := buildPlan(appointments, existing, "owner", from, to, time.UTC, false, logger)
+	if err != nil || len(p.Create) != 1 || p.Create[0].Summary != "Math" || len(p.Update) != 0 || len(p.Delete) != 1 || p.Delete[0].ID != eventID("owner", 7) {
+		t.Fatalf("plan %+v, error %v", p, err)
+	}
+	if strings.Count(logs.String(), "level=WARN") != 5 || !strings.Contains(logs.String(), "appointment_id=3") || !strings.Contains(logs.String(), "end must be after start") {
+		t.Fatal(logs.String())
+	}
+	if _, err := buildPlan(appointments[:1], existing, "owner", from, to, time.UTC, false, logger); err == nil {
+		t.Fatal("all-invalid timetable bypassed empty guard")
+	}
+}
