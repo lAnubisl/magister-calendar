@@ -119,7 +119,16 @@ func inWindow(e Event, from, to time.Time, location *time.Location) (bool, error
 	return !start.Before(from) && start.Before(to), nil
 }
 
-func buildPlan(appointments []Appointment, existing []Event, owner string, from, to time.Time, location *time.Location, allowEmpty bool, logger *slog.Logger) (Plan, error) {
+type planOptions struct {
+	owner      string
+	from       time.Time
+	to         time.Time
+	location   *time.Location
+	allowEmpty bool
+	logger     *slog.Logger
+}
+
+func buildPlan(appointments []Appointment, existing []Event, options planOptions) (Plan, error) {
 	plan := Plan{Create: []Event{}, Update: []Event{}, Delete: []Event{}}
 	desired := map[string]Event{}
 	cancelled := map[string]bool{}
@@ -128,7 +137,7 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 		if a.ID <= 0 {
 			continue
 		}
-		e := toEvent(a, owner, location)
+		e := toEvent(a, options.owner, options.location)
 		var reason string
 		switch {
 		case a.Start.IsZero() || a.End.IsZero():
@@ -139,12 +148,12 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 			reason = "all-day end must be on a later local date"
 		}
 		if reason != "" {
-			logger.Warn("skipping appointment with invalid dates", "appointment_id", a.ID,
+			options.logger.Warn("skipping appointment with invalid dates", "appointment_id", a.ID,
 				"reason", reason, "start", a.Start, "end", a.End, "all_day", a.AllDay, "status", a.Status)
 			skipped[e.ID] = true
 			continue
 		}
-		inside, err := inWindow(e, from, to, location)
+		inside, err := inWindow(e, options.from, options.to, options.location)
 		if err != nil {
 			return plan, err
 		}
@@ -182,7 +191,7 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 		if _, ok := desired[id]; ok || skipped[id] {
 			continue
 		}
-		inside, err := inWindow(e, from, to, location)
+		inside, err := inWindow(e, options.from, options.to, options.location)
 		if err != nil {
 			return plan, err
 		}
@@ -190,7 +199,7 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 			plan.Delete = append(plan.Delete, e)
 		}
 	}
-	if len(appointments) == len(skipped) && len(plan.Delete) > 0 && !allowEmpty {
+	if len(appointments) == len(skipped) && len(plan.Delete) > 0 && !options.allowEmpty {
 		return plan, errors.New("Magister returned an empty timetable; allow_empty=false prevents removals")
 	}
 	for _, list := range [][]Event{plan.Create, plan.Update, plan.Delete} {

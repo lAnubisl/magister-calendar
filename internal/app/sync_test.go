@@ -117,14 +117,15 @@ func TestSkipInvalidDates(t *testing.T) {
 	for _, id := range []int64{1, 3, 7} {
 		existing = append(existing, toEvent(Appointment{ID: id, Start: from, End: to}, "owner", time.UTC))
 	}
-	p, err := buildPlan(appointments, existing, "owner", from, to, time.UTC, false, logger)
+	options := planOptions{owner: "owner", from: from, to: to, location: time.UTC, logger: logger}
+	p, err := buildPlan(appointments, existing, options)
 	if err != nil || len(p.Create) != 1 || p.Create[0].Summary != "Math" || len(p.Update) != 0 || len(p.Delete) != 1 || p.Delete[0].ID != eventID("owner", 7) {
 		t.Fatalf("plan %+v, error %v", p, err)
 	}
 	if strings.Count(logs.String(), "level=WARN") != 5 || !strings.Contains(logs.String(), "appointment_id=3") || !strings.Contains(logs.String(), "end must be after start") {
 		t.Fatal(logs.String())
 	}
-	if _, err := buildPlan(appointments[:1], existing, "owner", from, to, time.UTC, false, logger); err == nil {
+	if _, err := buildPlan(appointments[:1], existing, options); err == nil {
 		t.Fatal("all-invalid timetable bypassed empty guard")
 	}
 }
