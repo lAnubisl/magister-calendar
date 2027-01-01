@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const googleSendUpdatesNone = "?sendUpdates=none"
+
 type GoogleCalendar struct {
 	BaseURL, CalendarID string
 	Client              *http.Client
@@ -50,7 +52,7 @@ func (g *GoogleCalendar) List(ctx context.Context, from, to time.Time) ([]Event,
 }
 
 func (g *GoogleCalendar) Create(ctx context.Context, event Event) error {
-	err := authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodPost, g.endpoint()+"?sendUpdates=none", event, nil)
+	err := authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodPost, g.endpoint()+googleSendUpdatesNone, event, nil)
 	var he *HTTPError
 	if errors.As(err, &he) && he.Status == 409 {
 		var old Event
@@ -69,10 +71,10 @@ func (g *GoogleCalendar) Create(ctx context.Context, event Event) error {
 func (g *GoogleCalendar) Update(ctx context.Context, event Event) error {
 	id := event.ID
 	event.ID = ""
-	return authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodPatch, g.endpoint()+"/"+url.PathEscape(id)+"?sendUpdates=none", event, nil)
+	return authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodPatch, g.endpoint()+"/"+url.PathEscape(id)+googleSendUpdatesNone, event, nil)
 }
 func (g *GoogleCalendar) Delete(ctx context.Context, id string) error {
-	err := authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodDelete, g.endpoint()+"/"+url.PathEscape(id)+"?sendUpdates=none", nil, nil)
+	err := authenticatedJSON(ctx, g.Client, g.Tokens, http.MethodDelete, g.endpoint()+"/"+url.PathEscape(id)+googleSendUpdatesNone, nil, nil)
 	var he *HTTPError
 	if errors.As(err, &he) && (he.Status == 404 || he.Status == 410) {
 		return nil
