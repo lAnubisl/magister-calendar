@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	// Import embedded timezone data to support timezones when the host OS has no tzdata.
 	_ "time/tzdata"
 )
 
