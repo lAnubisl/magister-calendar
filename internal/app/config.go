@@ -125,10 +125,10 @@ func loadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("%s must be an integer between %d and %d", setting.name, setting.min, setting.max)
 		}
 	}
-	duration := func(key, value string, min, max time.Duration) (time.Duration, error) {
+	duration := func(key, value string, minDuration, maxDuration time.Duration) (time.Duration, error) {
 		x, e := time.ParseDuration(value)
-		if e != nil || x < min || x > max {
-			return 0, fmt.Errorf("%s must be a duration between %s and %s", key, min, max)
+		if e != nil || x < minDuration || x > maxDuration {
+			return 0, fmt.Errorf("%s must be a duration between %s and %s", key, minDuration, maxDuration)
 		}
 		return x, nil
 	}
