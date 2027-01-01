@@ -121,6 +121,26 @@ func inWindow(e Event, from, to time.Time, location *time.Location) (bool, error
 
 func buildPlan(appointments []Appointment, existing []Event, owner string, from, to time.Time, location *time.Location, allowEmpty bool, logger *slog.Logger) (Plan, error) {
 	plan := Plan{Create: []Event{}, Update: []Event{}, Delete: []Event{}}
+	desired, cancelled, skipped, err := collectDesiredEvents(appointments, owner, from, to, location, logger)
+	if err != nil {
+		return plan, err
+	}
+	managed, err := collectManagedEvents(existing)
+	if err != nil {
+		return plan, err
+	}
+	addDesiredChanges(&plan, desired, managed)
+	if err := addStaleDeletions(&plan, desired, cancelled, skipped, managed, from, to, location); err != nil {
+		return plan, err
+	}
+	if len(appointments) == len(skipped) && len(plan.Delete) > 0 && !allowEmpty {
+		return plan, errors.New("Magister returned an empty timetable; allow_empty=false prevents removals")
+	}
+	sortPlan(&plan)
+	return plan, nil
+}
+
+func collectDesiredEvents(appointments []Appointment, owner string, from, to time.Time, location *time.Location, logger *slog.Logger) (map[string]Event, map[string]bool, map[string]bool, error) {
 	desired := map[string]Event{}
 	cancelled := map[string]bool{}
 	skipped := map[string]bool{}
@@ -129,16 +149,7 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 			continue
 		}
 		e := toEvent(a, owner, location)
-		var reason string
-		switch {
-		case a.Start.IsZero() || a.End.IsZero():
-			reason = "missing or malformed start or end"
-		case !a.End.After(a.Start):
-			reason = "end must be after start"
-		case a.AllDay && e.End.Date <= e.Start.Date:
-			reason = "all-day end must be on a later local date"
-		}
-		if reason != "" {
+		if reason := invalidAppointmentReason(a, e); reason != "" {
 			logger.Warn("skipping appointment with invalid dates", "appointment_id", a.ID,
 				"reason", reason, "start", a.Start, "end", a.End, "all_day", a.AllDay, "status", a.Status)
 			skipped[e.ID] = true
@@ -146,26 +157,51 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 		}
 		inside, err := inWindow(e, from, to, location)
 		if err != nil {
-			return plan, err
+			return nil, nil, nil, err
 		}
 		if !inside {
 			continue
 		}
-		if a.Status == 4 || a.Status == 5 {
+		if isCancelledAppointment(a.Status) {
 			cancelled[e.ID] = true
 			continue
 		}
 		desired[e.ID] = e
 	}
+	return desired, cancelled, skipped, nil
+}
+
+func invalidAppointmentReason(a Appointment, e Event) string {
+	switch {
+	case a.Start.IsZero() || a.End.IsZero():
+		return "missing or malformed start or end"
+	case !a.End.After(a.Start):
+		return "end must be after start"
+	case a.AllDay && e.End.Date <= e.Start.Date:
+		return "all-day end must be on a later local date"
+	default:
+		return ""
+	}
+}
+
+func isCancelledAppointment(status int) bool {
+	return status == 4 || status == 5
+}
+
+func collectManagedEvents(existing []Event) (map[string]Event, error) {
 	managed := map[string]Event{}
 	for _, e := range existing {
 		if e.Status != "cancelled" {
 			if e.ID == "" {
-				return plan, errors.New("Google returned an event without an ID")
+				return nil, errors.New("Google returned an event without an ID")
 			}
 			managed[e.ID] = e
 		}
 	}
+	return managed, nil
+}
+
+func addDesiredChanges(plan *Plan, desired, managed map[string]Event) {
 	for id, e := range desired {
 		old, found := managed[id]
 		if !found {
@@ -178,25 +214,28 @@ func buildPlan(appointments []Appointment, existing []Event, owner string, from,
 		}
 		plan.Update = append(plan.Update, e)
 	}
+}
+
+func addStaleDeletions(plan *Plan, desired map[string]Event, cancelled, skipped map[string]bool, managed map[string]Event, from, to time.Time, location *time.Location) error {
 	for id, e := range managed {
 		if _, ok := desired[id]; ok || skipped[id] {
 			continue
 		}
 		inside, err := inWindow(e, from, to, location)
 		if err != nil {
-			return plan, err
+			return err
 		}
 		if inside || cancelled[id] {
 			plan.Delete = append(plan.Delete, e)
 		}
 	}
-	if len(appointments) == len(skipped) && len(plan.Delete) > 0 && !allowEmpty {
-		return plan, errors.New("Magister returned an empty timetable; allow_empty=false prevents removals")
-	}
+	return nil
+}
+
+func sortPlan(plan *Plan) {
 	for _, list := range [][]Event{plan.Create, plan.Update, plan.Delete} {
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
-	return plan, nil
 }
 
 type CalendarProvider interface {

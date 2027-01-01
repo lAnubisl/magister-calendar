@@ -42,46 +42,15 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 	}
 	byID := map[int64]Appointment{}
 	for start := from; start.Before(to); {
-		chunk := m.ChunkDays
-		if chunk <= 0 {
-			chunk = 7
+		end := chunkEnd(start, to, m.ChunkDays)
+		batch, err := m.fetchChunk(ctx, start, end)
+		if err != nil {
+			return nil, err
 		}
-		end := start.AddDate(0, 0, chunk)
-		if end.After(to) {
-			end = to
-		}
-		query := url.Values{"van": {start.Format("2006-01-02")}, "tot": {end.AddDate(0, 0, -1).Format("2006-01-02")}}
-		endpoint := fmt.Sprintf("%s/api/personen/%d/afspraken?%s", m.BaseURL, m.PersonID, query.Encode())
-		var response struct {
-			Items      json.RawMessage `json:"Items"`
-			TotalCount *int            `json:"TotalCount"`
-		}
-		if err := authenticatedJSON(ctx, m.Client, m.Tokens, http.MethodGet, endpoint, nil, &response); err != nil {
-			return nil, fmt.Errorf("fetch Magister %sâ€“%s: %w", start.Format("2006-01-02"), end.AddDate(0, 0, -1).Format("2006-01-02"), err)
-		}
-		if len(response.Items) == 0 || string(response.Items) == "null" {
-			return nil, errors.New("Magister returned no Items collection; synchronization aborted")
-		}
-		var batch []appointmentRecord
-		if json.Unmarshal(response.Items, &batch) != nil {
-			return nil, errors.New("invalid Magister appointments response")
-		}
-		if response.TotalCount == nil || *response.TotalCount != len(batch) {
-			return nil, errors.New("incomplete Magister response; synchronization aborted")
-		}
-		seen := map[int64]bool{}
-		for _, record := range batch {
-			a := record.Appointment
-			if a.ID <= 0 {
-				continue
+		for _, a := range batch {
+			if a.ID > 0 {
+				byID[a.ID] = a
 			}
-			if seen[a.ID] {
-				return nil, errors.New("duplicate appointment ID in Magister response; synchronization aborted")
-			}
-			seen[a.ID] = true
-			a.Start = appointmentTime(record.Start)
-			a.End = appointmentTime(record.End)
-			byID[a.ID] = a
 		}
 		start = end
 	}
@@ -91,6 +60,60 @@ func (m *Magister) Fetch(ctx context.Context, from, to time.Time) ([]Appointment
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Start.Before(result[j].Start) })
 	return result, nil
+}
+
+func chunkEnd(start, to time.Time, chunkDays int) time.Time {
+	if chunkDays <= 0 {
+		chunkDays = 7
+	}
+	end := start.AddDate(0, 0, chunkDays)
+	if end.After(to) {
+		return to
+	}
+	return end
+}
+
+func (m *Magister) fetchChunk(ctx context.Context, start, end time.Time) ([]Appointment, error) {
+	lastDay := end.AddDate(0, 0, -1)
+	query := url.Values{"van": {start.Format("2006-01-02")}, "tot": {lastDay.Format("2006-01-02")}}
+	endpoint := fmt.Sprintf("%s/api/personen/%d/afspraken?%s", m.BaseURL, m.PersonID, query.Encode())
+	var response struct {
+		Items      json.RawMessage `json:"Items"`
+		TotalCount *int            `json:"TotalCount"`
+	}
+	if err := authenticatedJSON(ctx, m.Client, m.Tokens, http.MethodGet, endpoint, nil, &response); err != nil {
+		return nil, fmt.Errorf("fetch Magister %sâ€“%s: %w", start.Format("2006-01-02"), lastDay.Format("2006-01-02"), err)
+	}
+	return decodeAppointments(response.Items, response.TotalCount)
+}
+
+func decodeAppointments(items json.RawMessage, totalCount *int) ([]Appointment, error) {
+	if len(items) == 0 || string(items) == "null" {
+		return nil, errors.New("Magister returned no Items collection; synchronization aborted")
+	}
+	var records []appointmentRecord
+	if json.Unmarshal(items, &records) != nil {
+		return nil, errors.New("invalid Magister appointments response")
+	}
+	if totalCount == nil || *totalCount != len(records) {
+		return nil, errors.New("incomplete Magister response; synchronization aborted")
+	}
+	appointments := make([]Appointment, 0, len(records))
+	seen := map[int64]bool{}
+	for _, record := range records {
+		a := record.Appointment
+		if a.ID <= 0 {
+			continue
+		}
+		if seen[a.ID] {
+			return nil, errors.New("duplicate appointment ID in Magister response; synchronization aborted")
+		}
+		seen[a.ID] = true
+		a.Start = appointmentTime(record.Start)
+		a.End = appointmentTime(record.End)
+		appointments = append(appointments, a)
+	}
+	return appointments, nil
 }
 
 // Decode dates separately so a malformed timestamp only affects its appointment.

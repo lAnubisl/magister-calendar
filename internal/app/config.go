@@ -67,31 +67,49 @@ func loadConfig(path string) (*Config, error) {
 	if len(data) > 1<<20 {
 		return nil, errors.New("configuration must not exceed 1 MiB")
 	}
+	if err := validateConfigShape(data); err != nil {
+		return nil, err
+	}
+	c, raw, err := decodeConfig(absolute, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateConfig(c, raw, absolute); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func validateConfigShape(data []byte) error {
 	// Check the flat object before typed decoding: encoding/json otherwise accepts
 	// duplicate keys and treats null as an omitted scalar, hiding configuration errors.
 	shape := json.NewDecoder(bytes.NewReader(data))
 	if token, err := shape.Token(); err != nil || token != json.Delim('{') {
-		return nil, errors.New("configuration must be a JSON object")
+		return errors.New("configuration must be a JSON object")
 	}
 	seen := make(map[string]bool)
 	for shape.More() {
 		key, err := shape.Token()
 		if err != nil {
-			return nil, errors.New("invalid JSON configuration field")
+			return errors.New("invalid JSON configuration field")
 		}
 		name, ok := key.(string)
 		if !ok || seen[strings.ToLower(name)] {
-			return nil, errors.New("duplicate JSON configuration field")
+			return errors.New("duplicate JSON configuration field")
 		}
 		seen[strings.ToLower(name)] = true
 		var value json.RawMessage
 		if err := shape.Decode(&value); err != nil {
-			return nil, errors.New("invalid JSON configuration value")
+			return errors.New("invalid JSON configuration value")
 		}
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, fmt.Errorf("configuration field %q must not be null", name)
+			return fmt.Errorf("configuration field %q must not be null", name)
 		}
 	}
+	return nil
+}
+
+func decodeConfig(absolute string, data []byte) (*Config, *configJSON, error) {
 	c := &Config{
 		baseDir:              filepath.Dir(absolute),
 		MagisterTokens:       "private/mobile-tokens.json",
@@ -105,15 +123,38 @@ func loadConfig(path string) (*Config, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("invalid JSON configuration: %w", err)
+		return nil, nil, fmt.Errorf("invalid JSON configuration: %w", err)
 	}
 	if raw == nil {
-		return nil, errors.New("configuration must be a JSON object")
+		return nil, nil, errors.New("configuration must be a JSON object")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("configuration must contain exactly one JSON object")
+		return nil, nil, errors.New("configuration must contain exactly one JSON object")
 	}
 	c.SchoolURL = strings.TrimRight(c.SchoolURL, "/")
+	return c, raw, nil
+}
+
+func validateConfig(c *Config, raw *configJSON, absolute string) error {
+	if err := validateNumericSettings(c, raw); err != nil {
+		return err
+	}
+	if err := setConfigDurations(c, raw); err != nil {
+		return err
+	}
+	if err := validateSchoolURL(c); err != nil {
+		return err
+	}
+	if err := validateCalendarSettings(c); err != nil {
+		return err
+	}
+	if err := validateLoggingSettings(c); err != nil {
+		return err
+	}
+	return validateConfigPaths(c, absolute)
+}
+
+func validateNumericSettings(c *Config, raw *configJSON) error {
 	for _, setting := range []struct {
 		name            string
 		value, min, max int
@@ -122,9 +163,17 @@ func loadConfig(path string) (*Config, error) {
 		{"chunk_days", c.ChunkDays, 1, 31}, {"http_max_retries", raw.MaxRetries, 0, 10},
 	} {
 		if setting.value < setting.min || setting.value > setting.max {
-			return nil, fmt.Errorf("%s must be an integer between %d and %d", setting.name, setting.min, setting.max)
+			return fmt.Errorf("%s must be an integer between %d and %d", setting.name, setting.min, setting.max)
 		}
 	}
+	if c.PersonID <= 0 {
+		return errors.New("person_id must be the timetable owner's positive person ID")
+	}
+	return nil
+}
+
+func setConfigDurations(c *Config, raw *configJSON) error {
+	var err error
 	duration := func(key, value string, min, max time.Duration) (time.Duration, error) {
 		x, e := time.ParseDuration(value)
 		if e != nil || x < min || x > max {
@@ -132,51 +181,65 @@ func loadConfig(path string) (*Config, error) {
 		}
 		return x, nil
 	}
-	if c.PersonID <= 0 {
-		return nil, errors.New("person_id must be the timetable owner's positive person ID")
-	}
 	if c.HTTPTimeout, err = duration("http_timeout", raw.HTTPTimeout, time.Second, 5*time.Minute); err != nil {
-		return nil, err
+		return err
 	}
 	if c.RunTimeout, err = duration("run_timeout", raw.RunTimeout, time.Second, 24*time.Hour); err != nil {
-		return nil, err
+		return err
 	}
 	c.Retry.MaxRetries = raw.MaxRetries
 	if c.Retry.BaseDelay, err = duration("http_retry_base_delay", raw.BaseDelay, time.Millisecond, time.Minute); err != nil {
-		return nil, err
+		return err
 	}
 	if c.Retry.MaxDelay, err = duration("http_retry_max_delay", raw.MaxDelay, time.Millisecond, 5*time.Minute); err != nil {
-		return nil, err
+		return err
 	}
 	if c.Retry.MaxDelay < c.Retry.BaseDelay {
-		return nil, errors.New("http_retry_max_delay must not be less than http_retry_base_delay")
+		return errors.New("http_retry_max_delay must not be less than http_retry_base_delay")
 	}
+	return nil
+}
+
+func validateSchoolURL(c *Config) error {
 	u, e := url.Parse(c.SchoolURL)
 	if e != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".magister.net") || (u.Port() != "" && u.Port() != "443") {
-		return nil, errors.New("school_url must be an HTTPS school host under magister.net")
+		return errors.New("school_url must be an HTTPS school host under magister.net")
 	}
 	c.SchoolURL = strings.ToLower(c.SchoolURL)
+	return nil
+}
+
+func validateCalendarSettings(c *Config) error {
 	if c.GoogleCalendarID == "" || strings.TrimSpace(c.GoogleCalendarID) != c.GoogleCalendarID || strings.ContainsAny(c.GoogleCalendarID, "\r\n/?#") {
-		return nil, errors.New("google_calendar_id must be your dedicated calendar ID")
+		return errors.New("google_calendar_id must be your dedicated calendar ID")
 	}
 	for name, value := range map[string]string{"magister_token_file": c.MagisterTokens, "google_service_account_file": c.GoogleServiceAccount, "google_token_cache_file": c.GoogleTokens, "state_dir": c.StateDir, "log_file": c.LogFile} {
 		if strings.TrimSpace(value) == "" {
-			return nil, fmt.Errorf("%s must not be empty", name)
+			return fmt.Errorf("%s must not be empty", name)
 		}
 	}
-	c.location, err = time.LoadLocation(c.Timezone)
+	return nil
+}
+
+func validateLoggingSettings(c *Config) error {
+	location, err := time.LoadLocation(c.Timezone)
 	if err != nil {
-		return nil, errors.New("timezone is not a recognized IANA timezone")
+		return errors.New("timezone is not a recognized IANA timezone")
 	}
+	c.location = location
 	if c.LogLevel != "debug" && c.LogLevel != "info" && c.LogLevel != "warn" && c.LogLevel != "error" {
-		return nil, errors.New("log_level must be debug, info, warn, or error")
+		return errors.New("log_level must be debug, info, warn, or error")
 	}
 	if c.OTLPLogsEndpoint != "" {
 		endpoint, parseErr := url.Parse(c.OTLPLogsEndpoint)
 		if parseErr != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-			return nil, errors.New("otlp_logs_endpoint must be a full HTTP(S) logs endpoint without credentials, query, or fragment")
+			return errors.New("otlp_logs_endpoint must be a full HTTP(S) logs endpoint without credentials, query, or fragment")
 		}
 	}
+	return nil
+}
+
+func validateConfigPaths(c *Config, absolute string) error {
 	paths := map[string]bool{absolute: true}
 	for _, name := range []string{"last-run.json", "last-success.json"} {
 		paths[filepath.Join(c.path(c.StateDir), name)] = true
@@ -184,11 +247,11 @@ func loadConfig(path string) (*Config, error) {
 	for _, path := range []string{c.MagisterTokens, c.GoogleServiceAccount, c.GoogleTokens, c.LogFile} {
 		resolved := c.path(path)
 		if paths[resolved] {
-			return nil, errors.New("credential, token, log, and state file paths must be distinct")
+			return errors.New("credential, token, log, and state file paths must be distinct")
 		}
 		paths[resolved] = true
 	}
-	return c, nil
+	return nil
 }
 
 func (c *Config) path(name string) string {
