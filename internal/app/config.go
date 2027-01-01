@@ -110,7 +110,7 @@ func loadConfig(path string) (*Config, error) {
 	if raw == nil {
 		return nil, errors.New("configuration must be a JSON object")
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	if decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("configuration must contain exactly one JSON object")
 	}
 	c.SchoolURL = strings.TrimRight(c.SchoolURL, "/")
